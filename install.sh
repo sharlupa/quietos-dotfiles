@@ -24,8 +24,8 @@ case "${CRT_ANS:-Y}" in
   *)     CRT_BOOL="true" ;;
 esac
 
-read -r -p "Размер курсора QuietOS-Amber (24 / 32 / 48) [24]: " CURSOR_SIZE
-CURSOR_SIZE="${CURSOR_SIZE:-24}"
+read -r -p "Размер курсора QuietOS-Amber (16 / 20 / 22 / 24 / 32 / 48) [22]: " CURSOR_SIZE
+CURSOR_SIZE="${CURSOR_SIZE:-22}"
 
 read -r -p "Основной монитор Niri (например HDMI-A-1, DP-1 или пусто для авто) []: " OUT_NAME
 if [ -n "$OUT_NAME" ]; then

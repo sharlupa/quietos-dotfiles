@@ -602,8 +602,8 @@ let
     os.makedirs(cursors_dir, exist_ok=True)
     os.makedirs(work_dir, exist_ok=True)
 
-    # Строго целочисленные масштабы (1x=16, 2x=32, 3x=48) — каждый пиксель идеальный квадрат!
-    SIZES = [16, 32, 48]
+    # Размеры XCursor (включая компактные 16/20/22/24 и крупные 32/48) через NEAREST без размытия
+    SIZES = [16, 20, 22, 24, 32, 48]
 
     def grid_to_image(grid):
         h = len(grid)
@@ -621,9 +621,9 @@ let
         cfg_lines = []
 
         for size in SIZES:
-            scale = size // 16
-            shx = max(0, min(size - 1, hx * scale))
-            shy = max(0, min(size - 1, hy * scale))
+            scale = size / 16.0
+            shx = max(0, min(size - 1, int(round(hx * scale))))
+            shy = max(0, min(size - 1, int(round(hy * scale))))
             for idx, (delay, grid) in enumerate(frames):
                 img = grid_to_image(grid).resize((size, size), Image.NEAREST)
                 png_path = os.path.join(work_dir, f"{name}_{size}_{idx}.png")

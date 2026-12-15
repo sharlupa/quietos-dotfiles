@@ -94,8 +94,8 @@ in
 
       size = lib.mkOption {
         type = lib.types.int;
-        default = 32;
-        description = "Размер курсора QuietOS-Amber (целочисленные 16, 32, 48; 32 = точный 2x пиксель-арт).";
+        default = 22;
+        description = "Размер курсора QuietOS-Amber (поддерживаются 16, 20, 22, 24, 32, 48; по умолчанию 22).";
       };
     };
 
