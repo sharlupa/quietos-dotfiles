@@ -1,6 +1,6 @@
 # Конфигурация Wayland-композитора Niri в стиле QuietOS
 # Сохраняет все текущие бинды, раскладку и монитор пользователя, меняя только визуальную часть
-{ pkgs, palette, wallpaper, waybarConfig, waybarCss, makoConf, fuzzelIni, powerMenuSh, sidebarToggleBin, crtEffect ? true, cursorEnable ? true, cursorTheme ? "QuietOS-Amber", cursorSize ? 24, sidebarCommand ? "quietos-sidebar-toggle", outputName ? "HDMI-A-1", outputMode ? "1920x1080@100.000" }:
+{ pkgs, palette, wallpaper, waybarConfig, waybarCss, makoConf, fuzzelIni, powerMenuSh, sidebarToggleBin, crtEffect ? true, cursorEnable ? true, cursorTheme ? "QuietOS-Amber", cursorSize ? 32, sidebarCommand ? "quietos-sidebar-toggle", outputName ? "HDMI-A-1", outputMode ? "1920x1080@100.000" }:
 
 let
   crtOpenShader = if crtEffect then ''
