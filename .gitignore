@@ -1,0 +1,29 @@
+# === Секреты и ключи SAPS (НИКОГДА не коммитить в репозиторий!) ===
+*.key
+*.pem
+*.env
+.env
+.env.*
+secrets/
+saps-secrets/
+gemini.key
+fish.env
+awg*.conf
+wg*.conf
+*.secret
+
+# === Локально сгенерированные конфиги пользователя ===
+quietos-local.nix
+
+# === Большие локальные аудио-сэмплы для клонирования голоса ===
+saps-voice-sample/
+
+# === Nix и временные файлы ===
+result
+result-*
+*.bak
+*.swp
+*~
+.DS_Store
+__pycache__/
+*.pyc
