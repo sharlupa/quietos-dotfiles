@@ -14,12 +14,15 @@
 
 ### 2. Опциональный SAPS (`modules/saps/`)
 Подключается **по желанию** (`saps.enable = true`). Каждый подмодуль можно включать/выключать отдельно:
-- `memory-and-watchdog.nix` (`saps.memory.enable`) — `zramSwap`, `earlyoom`, лимиты сборок Nix, `ai-alert@.service`.
-- `vpn-routing.nix` (`saps.vpn.enable`) — пассивный мониторинг сети и VPN-интерфейса (`amn0` / `wg0` / любой другой) через NetworkManager dispatcher.
-- `btrfs-monitor.nix` (`saps.btrfs.enable`) — мониторинг томов Btrfs (`btrfs filesystem usage -b` + `btdu`).
-- `orchestrator.nix` — Python-демон мониторинга `/proc`, PSI, очереди `Human-in-the-Loop`, уведомлений Mako и `tts_lock`.
-- `ai-and-tts.nix` (`saps.ai.enable`) — онлайн **Gemini API**, офлайн-резерв **`llama-swap` + `llama.cpp`**, озвучка **Fish Audio** + офлайн-откат на CPU **Piper TTS** (`irina`, `dmitri`, `saps-en`).
-- `saps-ui.nix` — боковая панель **Quickshell** (`wlr-layer-shell`) в палитре QuietOS.
+- `memory-and-watchdog.nix` (`saps.memory.enable`) — `zramSwap`, `earlyoom`, лимиты сборок Nix, расширенный `ai-alert@.service` с кодом выхода и логами юнита.
+- `vpn-routing.nix` (`saps.vpn.enable`) — пассивный мониторинг сети и VPN-интерфейса (`amn0` / `wg0` / любой другой) через NetworkManager dispatcher («связь с поверхностью»: обрыв/восстановление канала, переключение маршрутизации через резервный шлюз).
+- `btrfs-monitor.nix` (`saps.btrfs.enable`) — автообнаружение всех смонтированных ФС Btrfs без дублирования субтомов (`btrfs filesystem usage -b`), безглючный `btdu` и топ-директории по занятому месту.
+- `devices.nix` (`saps.devices.enable`) — `udev`-правила для USB-накопителей («Обнаружен неизвестный носитель...») и USB-аудиокарт + отслеживание переключения аудиоканала по умолчанию в PipeWire.
+- `morning-briefing.nix` (`saps.briefing.enable`) — утренний брифинг «телеметрия поверхности» при первом входе за сутки (погода через `wttr.in` / Open-Meteo, статус обновлений/поколения NixOS и дисков Btrfs).
+- `orchestrator.nix` — асинхронный Python-демон мониторинга `/proc`, PSI, температур (`hwmon` CPU/NVMe/GPU), сбоев `systemd`/`earlyoom`/ядра и ошибок авторизации (`sudo`/`su`/`sshd`/`polkit`) через `journalctl`, напоминаний, тихого/игрового режима, персистентного состояния в `/var/lib/saps/`, скрытой деградации характера и «Умного эфира» (`saps.atmosphere.*`: ожидание завершения видео/звонка/полноэкранных игр + 10–15с тишины перед фантомными событиями), интерактивного ИИ-ассистента с tool-calling и фонового делегирования сложных задач в Antigravity.
+- `antigravity-bridge.nix` (`saps.antigravity.enable`) — интеграция с **Antigravity CLI (`agy -p`)** на **Hydrogen / Neon (строго Medium effort: `gemini-4-hydrogen-medium` / `gemini-4-neon-medium`)** и встроенный stdio **MCP-сервер `saps-mcp`** (автоматически регистрируется в `~/.gemini/config/mcp_config.json`, требует однократного входа через `agy` в терминале).
+- `ai-and-tts.nix` (`saps.ai.enable`) — онлайн **Gemini API** с цепочкой резервных моделей, офлайн-резерв **`llama-swap` + `llama.cpp`**, озвучка **Fish Audio** + офлайн-откат на CPU **Piper TTS** (`irina`, `dmitri`, `saps-en`), 5 сигналов SFX, SHA256-кэш чистого базового WAV и **динамическая деградация звука через SoX на лету** (уровень 0: щелчки реле; уровень 1: «телефонная трубка» + гул ЭЛТ; уровень 2: питч-дрейф + микро-заикание + статический треск).
+- `saps-ui.nix` — 4-вкладочная командная консоль **Quickshell** (`[1:OPS]`, `[2:AI]`, `[3:SYS]`, `[4:TOOLS]`, `Alt+1..4`) в палитре QuietOS с чатом ИИ (включая `[H]`/`[N]` делегирование Antigravity и встроенное `[Y/N]`), датчиками, топами процессов, таймерами, управлением голосом/тихим режимом и `Human-in-the-Loop`.
 
 ---
 
@@ -105,7 +108,18 @@ sudo saps-download-voices
 ---
 
 ## Хоткеи и команды
-- `Super+B` (или клик по `▣ QuietOS` справа сверху) — открыть/закрыть боковую панель SAPS (или твой `sidebarCommand`).
+- `Super+B` (или клик по `▣ QuietOS` справа сверху) — открыть/закрыть консоль SAPS (внутри панели: `Alt+1..4` для вкладок `OPS`/`AI`/`SYS`/`TOOLS`, `Y`/`N` для подтверждения, `Esc` для закрытия).
 - `Super+Q` — терминал Kitty, `Super+D` — Fuzzel, `Super+X` — меню питания.
-- `saps-ctl [status | test-ai [prompt] | test-alert | set-voice fish|irina|dmitri|saps-en | set-model qwen3.5-4b|gemma4-e4b | approve <id> | deny <id> | clear]`
+- `saps-ctl`:
+  - `status [--json]` — полная сводка телеметрии и статуса SAPS;
+  - `ask [-s] [--no-ctx] <вопрос>` / `brief [-s]` — вопрос ИИ-ассистенту (с инструментами проверки и `/h`, `/n`, `/agy` для фонового Antigravity);
+  - `inspect-proc <pid|name>` / `inspect-svc <unit> [N]` / `ports [filter]` — глубокая инспекция процессов, сервисов и портов;
+  - `run [--root] <команда>` — предложить shell-команду на подтверждение `[Y/N]` (вывод попадает в чат и события);
+  - `delegate [--model hydrogen|neon] [--dir PATH] <задача>` / `jobs` / `cancel-job <id>` — фоновый запуск и контроль задач Antigravity (`Medium` effort);
+  - `remind <15m|1h30m|21:30> <текст>` / `reminders` / `cancel-reminder <id>` — напоминания с озвучкой `reminder.wav`;
+  - `diagnose <unit>` / `failed` / `btdu` / `nix-gc` — диагностика сбойных юнитов и обслуживание системы;
+  - `say [--severity S] [--degradation 0..2] <текст>` / `hush` / `mute [on|off]` / `quiet [on|off]` / `auto-quiet [on|off]` / `auto-open [on|off]`;
+  - `morning-briefing [--force] [--no-speak]` / `degradation [status|set <0..100>|reset]` / `smart-air` / `test-phantom [--now]` / `test-audio <0|1|2> [текст]`;
+  - `set-voice fish|irina|dmitri|saps-en` / `set-model qwen3.5-4b|gemma4-e4b` / `set-volume <-30..-2>`;
+  - `whitelist [list|add|rm <name>]` / `approve|deny|whitelist-action <id>` / `test-ai` / `test-alert` / `clear` / `clear-chat`.
 - `quietos-reload` — горячий перезапуск визуального стека (Waybar, Mako, swaybg, Niri).

@@ -6,7 +6,7 @@ let
   cfg = config.saps.vpn;
   vpnIface = cfg.interface;
 
-  # NetworkManager dispatcher: мгновенно уведомляет SAPS об обрыве интернета или падении VPN
+  # NetworkManager dispatcher: мгновенно уведомляет SAPS об обрыве связи с поверхностью, восстановлении канала и переключении VPN
   nmDispatcher = pkgs.writeShellScript "90-saps-network-watch" ''
     IFACE="''${1:-unknown}"
     ACTION="''${2:-unknown}"
@@ -14,20 +14,30 @@ let
 
     SHOULD_NOTIFY=0
     SEVERITY="info"
+    SUBTYPE=""
     TITLE=""
     DETAILS="iface=$IFACE action=$ACTION connectivity=''${CONNECTIVITY_STATE:-unknown}"
 
-    if [ "$IFACE" = "${vpnIface}" ]; then
+    is_vpn_iface() {
+      case "$1" in
+        "${vpnIface}"|amn*|wg*|awg*|tun*|tap*|tailscale*|proton*) return 0 ;;
+        *) return 1 ;;
+      esac
+    }
+
+    if is_vpn_iface "$IFACE" || [ "$ACTION" = "vpn-up" ] || [ "$ACTION" = "vpn-down" ]; then
       case "$ACTION" in
         down|vpn-down)
           SHOULD_NOTIFY=1
-          SEVERITY="critical"
-          TITLE="РАЗРЫВ VPN-ТУННЕЛЯ (${vpnIface})"
+          SEVERITY="warning"
+          SUBTYPE="vpn_down"
+          TITLE="РЕЗЕРВНЫЙ ШЛЮЗ ОТКЛЮЧЁН ($IFACE)"
           ;;
         up|vpn-up)
           SHOULD_NOTIFY=1
           SEVERITY="info"
-          TITLE="VPN-ТУННЕЛЬ АКТИВЕН (${vpnIface})"
+          SUBTYPE="vpn_up"
+          TITLE="РЕЗЕРВНЫЙ ШЛЮЗ АКТИВЕН ($IFACE)"
           ;;
       esac
     elif [ "$ACTION" = "connectivity-change" ]; then
@@ -35,24 +45,41 @@ let
         NONE|PORTAL|LIMITED)
           SHOULD_NOTIFY=1
           SEVERITY="critical"
-          TITLE="ПОТЕРЯ СЕТЕВОЙ СВЯЗНОСТИ (''${CONNECTIVITY_STATE})"
+          SUBTYPE="net_down"
+          TITLE="ПОТЕРЯН СИГНАЛ С ПОВЕРХНОСТЬЮ"
           ;;
         FULL)
           SHOULD_NOTIFY=1
           SEVERITY="info"
-          TITLE="СЕТЕВАЯ СВЯЗНОСТЬ ВОССТАНОВЛЕНА"
+          SUBTYPE="net_up"
+          TITLE="КАНАЛ СВЯЗИ ВОССТАНОВЛЕН"
           ;;
       esac
-    elif [ "$ACTION" = "down" ] && [ "$IFACE" != "lo" ]; then
-      SHOULD_NOTIFY=1
-      SEVERITY="critical"
-      TITLE="ОТКЛЮЧЕН СЕТЕВОЙ ИНТЕРФЕЙС: $IFACE"
+    elif [ "$IFACE" != "lo" ]; then
+      case "$ACTION" in
+        down)
+          if ! ${pkgs.iproute2}/bin/ip route show default 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q .; then
+            SHOULD_NOTIFY=1
+            SEVERITY="critical"
+            SUBTYPE="net_down"
+            TITLE="ПОТЕРЯН СИГНАЛ С ПОВЕРХНОСТЬЮ ($IFACE)"
+          fi
+          ;;
+        up)
+          if ${pkgs.iproute2}/bin/ip route show default 2>/dev/null | ${pkgs.gnugrep}/bin/grep -q .; then
+            SHOULD_NOTIFY=1
+            SEVERITY="info"
+            SUBTYPE="net_up"
+            TITLE="КАНАЛ СВЯЗИ ВОССТАНОВЛЕН ($IFACE)"
+          fi
+          ;;
+      esac
     fi
 
     if [ "$SHOULD_NOTIFY" = "1" ] && [ -S "$SOCK" ]; then
-      ${pkgs.python3}/bin/python3 - "$SOCK" "$SEVERITY" "$TITLE" "$DETAILS" "$IFACE" "$ACTION" <<'PY'
+      ${pkgs.python3}/bin/python3 - "$SOCK" "$SEVERITY" "$TITLE" "$DETAILS" "$IFACE" "$ACTION" "$SUBTYPE" <<'PY'
 import json, socket, sys, time
-sock_path, severity, title, details, iface, action = sys.argv[1:7]
+sock_path, severity, title, details, iface, action, subtype = sys.argv[1:8]
 payload = {
     "type": "event",
     "kind": "network_change",
@@ -60,7 +87,7 @@ payload = {
     "source": iface,
     "title": title,
     "details": details,
-    "meta": {"iface": iface, "action": action},
+    "meta": {"iface": iface, "action": action, "subtype": subtype},
     "timestamp": time.time(),
 }
 s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

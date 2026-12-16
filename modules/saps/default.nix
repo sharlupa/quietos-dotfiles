@@ -1,5 +1,5 @@
 # Главный декларативный NixOS-модуль SAPS (Substructure Automated Processing System)
-# Объединяет 6 независимых модулей, каждый из которых можно включать/проверять по отдельности
+# Объединяет независимые модули, каждый из которых можно включать/проверять по отдельности
 { config, lib, pkgs, ... }:
 
 {
@@ -7,9 +7,12 @@
     ./memory-and-watchdog.nix
     ./vpn-routing.nix
     ./btrfs-monitor.nix
+    ./devices.nix
+    ./morning-briefing.nix
     ./orchestrator.nix
     ./ai-and-tts.nix
     ./saps-ui.nix
+    ./antigravity-bridge.nix
   ];
 
   options.saps = {

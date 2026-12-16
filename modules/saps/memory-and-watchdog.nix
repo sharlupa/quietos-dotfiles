@@ -8,19 +8,28 @@ let
     set -euo pipefail
     UNIT="''${1:-unknown}"
     SOCK="${config.saps.socketPath}"
-    JOURNAL=$(${pkgs.systemd}/bin/journalctl -u "$UNIT" -n 25 --no-pager --output=short-iso 2>/dev/null || echo "journal unavailable")
+    UNIT_META=$(${pkgs.systemd}/bin/systemctl show -p Result,ExecMainStatus,ActiveState,SubState "$UNIT" 2>/dev/null | tr '\n' ' ' || echo "meta=unavailable")
+    JOURNAL=$(${pkgs.systemd}/bin/journalctl -u "$UNIT" -n 30 --no-pager --output=short-iso 2>/dev/null || echo "journal unavailable")
+
+    SEVERITY="critical"
+    case "$UNIT" in
+      earlyoom|earlyoom.service|NetworkManager|NetworkManager.service)
+        SEVERITY="emergency"
+        ;;
+    esac
 
     if [ -S "$SOCK" ]; then
-      ${pkgs.python3}/bin/python3 - "$UNIT" "$SOCK" "$JOURNAL" <<'PY'
+      ${pkgs.python3}/bin/python3 - "$UNIT" "$SOCK" "$SEVERITY" "$UNIT_META" "$JOURNAL" <<'PY'
 import json, socket, sys, time
-unit, sock_path, journal = sys.argv[1], sys.argv[2], sys.argv[3]
+unit, sock_path, severity, meta, journal = sys.argv[1:6]
+details = f"[{meta.strip()}]\n{journal[-1800:]}"
 payload = {
     "type": "event",
     "kind": "service_failure",
-    "severity": "critical",
+    "severity": severity,
     "source": unit,
     "title": f"СБОЙ СЕРВИСА: {unit}",
-    "details": journal[-1800:],
+    "details": details[-2200:],
     "timestamp": time.time(),
     "proposed_action": {
         "label": f"Перезапустить {unit}",
@@ -37,7 +46,7 @@ finally:
     s.close()
 PY
     else
-      echo "[SAPS ai-alert] Service failed: $UNIT (orchestrator socket $SOCK not active)" >&2
+      echo "[SAPS ai-alert] Service failed: $UNIT ($UNIT_META) (orchestrator socket $SOCK not active)" >&2
     fi
   '';
 in
