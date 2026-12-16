@@ -331,16 +331,17 @@ let
 
                             // Кнопка DND / GAME
                             Rectangle {
+                                id: dndBtn
                                 property bool isDnd: root.quietMode || root.effectiveQuiet
                                 implicitWidth: dndTxt.implicitWidth + 10; height: 22
-                                color: isDnd ? root.cAmberBright : (dndMouse.containsMouse ? root.cAmber : root.cBgDesktop)
-                                border.color: isDnd ? root.cAmberBright : root.cMuted
+                                color: dndBtn.isDnd ? root.cAmberBright : (dndMouse.containsMouse ? root.cAmber : root.cBgDesktop)
+                                border.color: dndBtn.isDnd ? root.cAmberBright : root.cMuted
                                 border.width: 1
                                 Text {
                                     id: dndTxt
                                     anchors.centerIn: parent
                                     text: (!root.quietMode && root.telemetry.game_detected && root.autoQuietGames) ? "GAME" : "DND"
-                                    color: isDnd ? root.cBgDesktop : (dndMouse.containsMouse ? root.cBgDesktop : root.cMuted)
+                                    color: dndBtn.isDnd ? root.cBgDesktop : (dndMouse.containsMouse ? root.cBgDesktop : root.cMuted)
                                     font.family: root.fMono; font.pixelSize: 11; font.bold: true
                                 }
                                 MouseArea {

@@ -93,8 +93,8 @@ in
         ''ACTION=="remove", SUBSYSTEM=="block", ENV{ID_BUS}=="usb", ENV{DEVTYPE}=="disk", RUN+="${sapsUdevNotify} usb remove '$env{DEVNAME}' '$env{ID_MODEL}'"''
       ]
       ++ lib.optionals cfg.watchAudioDevices [
-        ''ACTION=="add", SUBSYSTEM=="sound", KERNEL=="card*", ENV{ID_BUS}=="usb", RUN+="${sapsUdevNotify} audio add '$env{DEVNAME}' '$env{ID_MODEL}'"''
-        ''ACTION=="remove", SUBSYSTEM=="sound", KERNEL=="card*", ENV{ID_BUS}=="usb", RUN+="${sapsUdevNotify} audio remove '$env{DEVNAME}' '$env{ID_MODEL}'"''
+        ''ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC*", ENV{ID_BUS}=="usb", RUN+="${sapsUdevNotify} audio add '$env{DEVNAME}' '$env{ID_MODEL}'"''
+        ''ACTION=="remove", SUBSYSTEM=="sound", KERNEL=="controlC*", ENV{ID_BUS}=="usb", RUN+="${sapsUdevNotify} audio remove '$env{DEVNAME}' '$env{ID_MODEL}'"''
       ]
     );
   };

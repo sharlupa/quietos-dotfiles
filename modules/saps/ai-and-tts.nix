@@ -663,7 +663,7 @@ in
 
     geminiFallbackModels = lib.mkOption {
       type = lib.types.listOf lib.types.str;
-      default = [ "gemini-2.5-flash-lite" "gemini-2.5-flash" ];
+      default = [ "gemini-3.5-flash" ];
       description = "Цепочка резервных моделей Gemini API при таймауте, 429 или ошибке основной модели.";
     };
 

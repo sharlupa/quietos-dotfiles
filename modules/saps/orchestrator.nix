@@ -107,13 +107,19 @@ let
     TRUSTED_EXE_MARKERS = (
         "/.local/share/Steam/",
         "/.steam/",
+        "steamapps/common/",
+        "/proton",
         "/.local/share/flatpak/",
         "/tmp/.mount_",
     )
     GAME_PROC_NAMES = {
         "gamescope", "reaper", "wine64-preloader", "wine-preloader",
-        "factorio", "projectzomboid", "cs2", "dota2", "hl2_linux",
+        "factorio", "projectzomboid", "cs2", "dota2", "hl2_linux", "tf_linux64",
     }
+    KERNEL_THREAD_PREFIXES = (
+        "kworker", "kswapd", "ksoftirqd", "migration", "rcu_",
+        "jbd2", "btrfs-", "zswap", "kthreadd", "cpuhp", "idle_inject",
+    )
 
     SYSTEM_PROMPT_RU = (
         "Ты SAPS — бортовая промышленная система мониторинга QuietOS. "
@@ -453,7 +459,8 @@ let
             deg["tier"] = new_tier
             if reason:
                 rs = list(deg.get("reasons", []))
-                rs.append(reason)
+                if not rs or rs[-1] != reason:
+                    rs.append(reason)
                 deg["reasons"] = rs[-8:]
             if stat_key in ("auth_failures", "thermal_incidents", "ignored_warnings"):
                 deg[stat_key] = int(deg.get(stat_key, 0)) + 1
@@ -497,6 +504,24 @@ let
                 env["NIRI_SOCKET"] = socks[0]
         except Exception:
             pass
+        try:
+            wsocks = sorted(
+                [p for p in glob.glob(f"{xdg_dir}/wayland-*") if not p.endswith(".lock")],
+                key=os.path.getmtime,
+                reverse=True,
+            )
+            if wsocks:
+                env["WAYLAND_DISPLAY"] = os.path.basename(wsocks[0])
+        except Exception:
+            pass
+        try:
+            xsocks = sorted(glob.glob("/tmp/.X11-unix/X*"))
+            if xsocks:
+                disp_num = os.path.basename(xsocks[0])[1:]
+                if disp_num.isdigit():
+                    env["DISPLAY"] = f":{disp_num}"
+        except Exception:
+            pass
         return env
 
     def run_as_target_user(cmd, timeout=4.0):
@@ -514,6 +539,44 @@ let
             except Exception:
                 kwargs["user"] = int(USER_UID)
         return subprocess.run(cmd, **kwargs)
+
+    def is_game_window_focused(game_pids):
+        if not game_pids:
+            return False
+        env = get_target_user_env()
+        if not env.get("NIRI_SOCKET"):
+            return True
+        try:
+            rf = run_as_target_user(["${pkgs.niri}/bin/niri", "msg", "-j", "focused-window"], timeout=1.5)
+            if rf.returncode != 0:
+                return True
+            raw = rf.stdout.strip()
+            if not raw or raw == "null":
+                return False
+            win = json.loads(raw)
+            app_id = str(win.get("app_id") or "").lower()
+            if app_id.startswith("steam_app_") or app_id in GAME_PROC_NAMES or "gamescope" in app_id:
+                return True
+            wpid = win.get("pid")
+            if wpid is not None:
+                cur_pid = int(wpid)
+                for _ in range(5):
+                    if cur_pid in game_pids:
+                        return True
+                    if cur_pid <= 1:
+                        break
+                    try:
+                        p = psutil.Process(cur_pid)
+                        pname = (p.name() or "").lower()
+                        pexe = (p.exe() or "").lower()
+                        if pname in GAME_PROC_NAMES or "steamapps/common/" in pexe or "/proton" in pexe:
+                            return True
+                        cur_pid = p.ppid()
+                    except Exception:
+                        break
+            return False
+        except Exception:
+            return True
 
     def save_config():
         with state_lock:
@@ -706,31 +769,38 @@ let
                 f"https://generativelanguage.googleapis.com/v1beta/models/"
                 f"{model}:generateContent?key={api_key}"
             )
-            req = urllib.request.Request(
-                url,
-                data=payload_bytes,
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            try:
-                with urllib.request.urlopen(req, timeout=float(GEMINI_TIMEOUT_SEC)) as resp:
-                    data = json.loads(resp.read().decode("utf-8"))
-                parts = data["candidates"][0]["content"]["parts"]
-                text = "".join(p.get("text", "") for p in parts).strip()
-                if text:
-                    return text, None, model
-                last_err = f"{model}: empty candidate text"
-            except urllib.error.HTTPError as e:
-                err_body = ""
+            for attempt in range(2):
+                req = urllib.request.Request(
+                    url,
+                    data=payload_bytes,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
                 try:
-                    err_body = e.read().decode("utf-8", errors="ignore")[:240]
-                except Exception:
-                    pass
-                last_err = f"{model} HTTP {e.code}: {err_body}"
-                print(f"[SAPS Gemini] {last_err}", flush=True)
-            except Exception as e:
-                last_err = f"{model}: {e}"
-                print(f"[SAPS Gemini] {last_err}", flush=True)
+                    with urllib.request.urlopen(req, timeout=float(GEMINI_TIMEOUT_SEC)) as resp:
+                        data = json.loads(resp.read().decode("utf-8"))
+                    parts = data["candidates"][0]["content"]["parts"]
+                    text = "".join(p.get("text", "") for p in parts).strip()
+                    if text:
+                        return text, None, model
+                    last_err = f"{model}: empty candidate text"
+                    break
+                except urllib.error.HTTPError as e:
+                    err_body = ""
+                    try:
+                        err_body = e.read().decode("utf-8", errors="ignore")[:240]
+                    except Exception:
+                        pass
+                    last_err = f"{model} HTTP {e.code}: {err_body}"
+                    print(f"[SAPS Gemini] {last_err}", flush=True)
+                    if e.code in (429, 503) and attempt == 0:
+                        time.sleep(1.5)
+                        continue
+                    break
+                except Exception as e:
+                    last_err = f"{model}: {e}"
+                    print(f"[SAPS Gemini] {last_err}", flush=True)
+                    break
         return None, last_err, None
 
     SECRET_PATH_PREFIXES = ("/etc/saps", "/etc/shadow", "/etc/gshadow", "/root/.ssh")
@@ -1524,8 +1594,18 @@ let
                         headers={"Content-Type": "application/json"},
                         method="POST",
                     )
-                    with urllib.request.urlopen(req, timeout=float(GEMINI_TIMEOUT_SEC)) as resp:
-                        data = json.loads(resp.read().decode("utf-8"))
+                    resp_data = None
+                    for attempt in range(2):
+                        try:
+                            with urllib.request.urlopen(req, timeout=float(GEMINI_TIMEOUT_SEC)) as resp:
+                                resp_data = json.loads(resp.read().decode("utf-8"))
+                            break
+                        except urllib.error.HTTPError as he:
+                            if he.code in (429, 503) and attempt == 0:
+                                time.sleep(1.5)
+                                continue
+                            raise
+                    data = resp_data
                     parts = data["candidates"][0]["content"].get("parts", [])
                     fn_calls = [p for p in parts if "functionCall" in p]
                     if not fn_calls:
@@ -1694,9 +1774,12 @@ let
                     title,
                     body,
                 ]
-                run_as_target_user(cmd, timeout=5.0)
-            except Exception:
-                pass
+                r = run_as_target_user(cmd, timeout=5.0)
+                if r.returncode != 0:
+                    err_s = (r.stderr or "").strip()[:200]
+                    print(f"[SAPS notify] rc={r.returncode} err={err_s}", flush=True)
+            except Exception as exc:
+                print(f"[SAPS notify] {exc}", flush=True)
         threading.Thread(target=_run, daemon=True).start()
 
     def is_effective_muted():
@@ -1707,13 +1790,18 @@ let
             return runtime["muted"] or quiet, runtime["quiet_mode"], quiet
 
     def speak_async(text, severity="info", force_speech=False, fallback_en=None, delay_sec=0.0, degradation_override=None):
-        eff_mute, _, _ = is_effective_muted()
-        if eff_mute and not force_speech:
-            return
         with state_lock:
+            is_muted = runtime["muted"]
+            manual_quiet = runtime["quiet_mode"]
+            game_quiet = runtime["auto_quiet_games"] and runtime["telemetry"].get("game_detected", False)
             voice = runtime["voice"] if runtime["voice"] in ("fish", "saps-en") else "fish"
             vol_db = str(runtime["volume_db"])
             deg_tier = int(runtime["degradation"].get("tier", 0)) if DEGRADATION_ENABLE else 0
+        if not force_speech:
+            if is_muted:
+                return
+            if (manual_quiet or game_quiet) and severity not in ("emergency", "reminder"):
+                return
         if degradation_override is not None:
             deg_tier = max(0, min(2, int(degradation_override)))
         fb = fallback_en or "Operator notice. Check QuietOS console for details."
@@ -1723,7 +1811,7 @@ let
             spoken = ensure_english_speech(text, fallback_en=fb)
             with tts_lock:
                 try:
-                    subprocess.run(
+                    r = subprocess.run(
                         [
                             "/run/current-system/sw/bin/saps-speak",
                             "--voice", voice,
@@ -1733,11 +1821,14 @@ let
                             spoken,
                         ],
                         timeout=30,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
                     )
-                except Exception:
-                    pass
+                    if r.returncode != 0:
+                        err_s = (r.stderr or "").strip()[:200]
+                        print(f"[SAPS speak] rc={r.returncode} err={err_s}", flush=True)
+                except Exception as exc:
+                    print(f"[SAPS speak] {exc}", flush=True)
         threading.Thread(target=_run, daemon=True).start()
 
     def hush_speech():
@@ -2272,15 +2363,16 @@ let
             key = (kind, subtype)
             eff_cooldown = 15.0
         elif kind == "device_audio":
-            key = ("device_audio", "audio")
-            eff_cooldown = 10.0
+            aud_act = str(meta.get("action") or "add")
+            key = ("device_audio", aud_act)
+            eff_cooldown = 5.0
         elif kind == "device_usb":
             usb_act = str(meta.get("action") or "")
             key = ("device_usb", f"{source}|{usb_act}")
-            eff_cooldown = 8.0
+            eff_cooldown = 5.0
         elif kind == "auth_failure":
             key = ("auth_failure", source)
-            eff_cooldown = 12.0
+            eff_cooldown = 3.0
         elif kind == "btrfs_warning":
             key = (kind, source)
             eff_cooldown = 21600.0
@@ -2385,7 +2477,9 @@ let
                         "target": action.get("target"),
                         "proc_name": action.get("proc_name"),
                     }
-            eff_quiet = runtime["quiet_mode"] or (runtime["auto_quiet_games"] and runtime["telemetry"].get("game_detected", False))
+            is_muted = runtime["muted"]
+            manual_quiet = runtime["quiet_mode"]
+            eff_quiet = manual_quiet or (runtime["auto_quiet_games"] and runtime["telemetry"].get("game_detected", False))
             if (severity in ("critical", "emergency") or action) and runtime["auto_open_ui"] and not eff_quiet:
                 runtime["ui_open_request"] = now
 
@@ -2395,13 +2489,18 @@ let
         notif_body = display_text
         if action:
             notif_body += f"\n[Super+B → {action.get('label', 'подтвердить')}]"
-        if not eff_quiet or severity in ("critical", "emergency", "reminder"):
+        always_banner_kinds = ("auth_failure", "device_usb", "device_audio", "network_change", "service_failure", "oom_kill", "kernel_error")
+        show_banner = (
+            not manual_quiet and (not eff_quiet or severity in ("warning", "critical", "emergency", "reminder") or kind in always_banner_kinds)
+        ) or severity in ("critical", "emergency", "reminder") or kind == "auth_failure"
+        if show_banner:
             notify_user(f"SAPS // {entry['title']}", notif_body, severity=severity, sticky=bool(action or severity == "reminder"))
         if not ev.get("quiet"):
+            force_sp = (kind == "reminder") or (kind == "auth_failure" and not manual_quiet and not is_muted)
             speak_async(
                 speech_text,
                 severity,
-                force_speech=(kind == "reminder"),
+                force_speech=force_sp,
                 fallback_en=ev.get("speech_fallback_en") or STATIC_TEMPLATES_EN.get(kind, "System alert detected."),
                 delay_sec=speech_delay,
             )
@@ -2444,12 +2543,12 @@ let
             elif kind == "run_command" and target:
                 run_as_user = act.get("run_as_user", True)
                 if run_as_user:
+                    uenv = get_target_user_env()
+                    env_args = [f"{k}={v}" for k, v in uenv.items()]
                     cmd = [
                         "${pkgs.util-linux}/bin/runuser", "-u", TARGET_USER, "--",
                         "env",
-                        f"HOME=/home/{TARGET_USER}",
-                        f"XDG_RUNTIME_DIR=/run/user/{USER_UID}",
-                        f"PATH=/run/current-system/sw/bin:/home/{TARGET_USER}/.nix-profile/bin:/usr/bin:/bin",
+                        *env_args,
                         "${pkgs.bash}/bin/bash", "-lc", str(target),
                     ]
                     cwd_dir = f"/home/{TARGET_USER}" if os.path.isdir(f"/home/{TARGET_USER}") else None
@@ -3124,8 +3223,13 @@ let
             "_TRANSPORT=kernel", "PRIORITY=2", "+",
             "_TRANSPORT=kernel", "PRIORITY=3",
         ]
+        auth_idents = (
+            "sudo", "sudo-rs", "su", "doas", "sshd", "login",
+            "sddm-helper", "polkit-agent-helper-1", "polkitd", "pkexec",
+            "unix_chkpwd", "swaylock", "hyprlock", "gtklock", "greetd",
+        )
         if ENABLE_AUTH_WATCH:
-            for ident in ("sudo", "su", "sshd", "login", "sddm-helper", "polkit-agent-helper-1"):
+            for ident in auth_idents:
                 cmd.extend(["+", f"SYSLOG_IDENTIFIER={ident}"])
         oom_re = re.compile(r"sending SIG(TERM|KILL) to process", re.IGNORECASE)
         kern_re = re.compile(
@@ -3133,7 +3237,7 @@ let
             re.IGNORECASE,
         )
         auth_fail_re = re.compile(
-            r"(authentication failure|incorrect password attempt|NOT in sudoers|FAILED su|Failed password)",
+            r"(authentication failure|incorrect password|auth could not identify password|bad password|NOT in sudoers|FAILED su|FAILED LOGIN|Failed password|pam_faillock|not authorized)",
             re.IGNORECASE,
         )
         while running:
@@ -3171,7 +3275,7 @@ let
                             "title": f"ОШИБКА ЯДРА: {msg[:90]}",
                             "details": msg[:600],
                         })
-                    elif ENABLE_AUTH_WATCH and ident in ("sudo", "su", "sshd", "login", "sddm-helper", "polkit-agent-helper-1"):
+                    elif ENABLE_AUTH_WATCH and ident in auth_idents:
                         if "pam_unix(runuser:" in msg or "session opened" in msg or "session closed" in msg:
                             continue
                         if auth_fail_re.search(msg):
@@ -3297,7 +3401,7 @@ let
                     runtime["failed_units"] = failed
                 last_svc_check = now
 
-            if now - last_sink_check >= 10.0:
+            if now - last_sink_check >= 5.0:
                 last_sink_check = now
                 cur_sink = read_default_audio_sink()
                 if cur_sink is not None:
@@ -3430,6 +3534,7 @@ let
             # 2. Проверка процессов через /proc
             zombies = 0
             active_pids = set()
+            game_pids = set()
             proc_samples = []
             game_detected = False
 
@@ -3451,7 +3556,7 @@ let
                     nthreads = info["num_threads"] or 1
 
                     if name.lower() in GAME_PROC_NAMES or "steamapps/common/" in exe or "/proton" in exe.lower():
-                        game_detected = True
+                        game_pids.add(pid)
 
                     if pid > 2:
                         proc_samples.append({
@@ -3464,9 +3569,10 @@ let
                     if pid in dismissed_pids:
                         continue
                     proc_trusted = is_whitelisted_proc(name, exe)
+                    is_kthread = (not exe and rss_mb == 0.0) or name.startswith(KERNEL_THREAD_PREFIXES)
 
-                    # 2a. Долгое состояние D
-                    if st == psutil.STATUS_DISK_SLEEP:
+                    # 2a. Долгое состояние D (исключая ядерные потоки kworker и др.)
+                    if st == psutil.STATUS_DISK_SLEEP and not is_kthread:
                         since = d_state_since.setdefault(pid, now)
                         if now - since >= D_STATE_SEC:
                             enqueue_event({
@@ -3588,10 +3694,21 @@ let
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     continue
 
+            game_detected = is_game_window_focused(game_pids)
             top_cpu = sorted(proc_samples, key=lambda p: p["cpu"], reverse=True)[:5]
             top_ram = sorted(proc_samples, key=lambda p: p["rss_mb"], reverse=True)[:5]
 
             with state_lock:
+                # Автоматически удаляем зависшие kill_pid карточки уже завершившихся процессов
+                dead_action_ids = [
+                    aid for aid, a in runtime["pending_actions"].items()
+                    if a.get("kind") in ("kill_pid", "force_kill_pid")
+                    and a.get("target") is not None
+                    and str(a.get("target")).isdigit()
+                    and int(a["target"]) not in active_pids
+                ]
+                for aid in dead_action_ids:
+                    runtime["pending_actions"].pop(aid, None)
                 runtime["vpn_up"] = vpn_up
                 runtime["net_up"] = net_up
                 runtime["btrfs"] = btrfs_vols
@@ -3689,9 +3806,10 @@ let
     signal.signal(signal.SIGINT, stop_handler)
 
     load_persistent_state()
+    write_state()
     threading.Thread(target=event_worker, daemon=True).start()
     threading.Thread(target=socket_server, daemon=True).start()
-    if ENABLE_JOURNAL_WATCH:
+    if ENABLE_JOURNAL_WATCH or ENABLE_AUTH_WATCH:
         threading.Thread(target=journal_watcher, daemon=True).start()
     if ATMOS_ENABLED or DEGRADATION_ENABLE:
         threading.Thread(target=atmosphere_loop, daemon=True).start()
